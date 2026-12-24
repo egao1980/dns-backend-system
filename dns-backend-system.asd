@@ -3,10 +3,16 @@
   :description "The OS resolver for dns-protocol: getaddrinfo for A/AAAA, res_nquery or DnsQuery_W for other types, the JDK on ABCL"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "dns-protocol" "0.8.1") "ip-protocol")
+  :depends-on ((:version "dns-protocol" "0.8.1") "ip-protocol" (:feature (:not :abcl) "cffi"))
   :serial t
   :pathname "src"
-  :components ((:file "package"))
+  :components ((:file "package")
+               (:file "status")
+               (:file "resolver")
+               (:file "unix" :if-feature (:and (:not :abcl) (:not (:or :windows :win32)) :unix))
+               (:file "windows" :if-feature (:and (:not :abcl) (:or :windows :win32)))
+               (:file "abcl" :if-feature :abcl)
+               (:file "default"))
   :in-order-to ((test-op (test-op "dns-backend-system/tests"))))
 
 (defsystem "dns-backend-system/tests"
