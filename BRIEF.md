@@ -48,7 +48,9 @@ These two generic functions are the seam: a subclass of `system-resolver` that s
 | `:again` | `EAI_AGAIN`, `TRY_AGAIN` (2), `WSATRY_AGAIN` (11002), `ERROR_TIMEOUT` (1460) | signals `dns-timeout` with the name and type |
 | `:failure` | `EAI_FAIL`, `NO_RECOVERY` (3), `WSANO_RECOVERY` (11003), `DNS_ERROR_RCODE_SERVER_FAILURE` (9002), anything else | response, rcode SERVFAIL → `dns-server-failure` |
 
-`EAI_*` values per OS (`:gai`): macOS `EAI_AGAIN` 2, `EAI_FAIL` 4, `EAI_NODATA` 7, `EAI_NONAME` 8; glibc `EAI_NONAME` −2, `EAI_AGAIN` −3, `EAI_FAIL` −4, `EAI_NODATA` −5. `getaddrinfo` returning `EAI_NONAME` for a name that has only the other family's addresses is `:name-error` from the OS; `resolve-addresses` already skips a family with no records.
+`EAI_*` values per OS (`:gai`): macOS `EAI_AGAIN` 2, `EAI_FAIL` 4, `EAI_NODATA` 7, `EAI_NONAME` 8; glibc `EAI_NONAME` −2, `EAI_AGAIN` −3, `EAI_FAIL` −4, `EAI_NODATA` −5. Some getaddrinfo versions answer `EAI_NONAME` when the name exists but has only the other family's addresses. `resolve-addresses` skips only `dns-no-answer`, so the default `system-lookup-addresses` checks with `AF_UNSPEC` before it reports `:name-error`: the name has addresses of the other family → `:no-data`.
+
+TTL 0 means a `dns-cache` keeps no A/AAAA answers from this backend.
 
 A raw answer that does not decode signals `dns-format-error` (from `decode-message`). `use-value` and `retry` come from `resolve`, as for every backend.
 
