@@ -17,7 +17,10 @@
 (defconstant +af-inet6+ 23)
 (defconstant +sock-stream+ 1)
 (defconstant +wsadata-size+ 512)        ; sizeof (WSADATA) is 408 on x64
-(defconstant +dns-query-standard+ 0)
+;; DNS_QUERY_BYPASS_CACHE: right after getaddrinfo fails for a name, the DNS client's
+;; cache answers DnsQuery_W for that name with ERROR_TIMEOUT at once (dns-backend-system#2).
+;; res_nquery has no cache either.
+(defconstant +dns-query-options+ #x8)
 (defconstant +dns-free-record-list+ 1)
 (defconstant +dns-section-answer+ 1)
 
@@ -118,7 +121,8 @@ Returns (values addresses status), addresses in the OS's order."
   (cffi:mem-ref record :uint32 (+ 32 offset)))
 
 (defun dns-record-record (record name)
-  "A dns-protocol record for one DNS_RECORDW, or NIL for a type read here not."
+  "A dns-protocol record for one DNS_RECORDW. Types without a DNS_*_DATAW struct here
+hold their RDATA in Data, wDataLength octets."
   (let* ((type (rr-type-keyword (cffi:mem-ref record :uint16 16)))
          (ttl (cffi:mem-ref record :uint32 24))
          (owner (let ((p (cffi:mem-ref record :pointer 8)))
@@ -131,12 +135,12 @@ Returns (values addresses status), addresses in the OS's order."
       ((:cname :ns :ptr) (make-record type owner :ttl ttl :target (data-string record 0)))
       ;; DNS_MX_DATAW: pNameExchange, wPreference.
       (:mx (make-record :mx owner :ttl ttl :exchange (data-string record 0)
-                                          :preference (data-word record 8)))
+                        :preference (data-word record 8)))
       ;; DNS_SRV_DATAW: pNameTarget, wPriority, wWeight, wPort.
       (:srv (make-record :srv owner :ttl ttl :target (data-string record 0)
-                                            :priority (data-word record 8)
-                                            :weight (data-word record 10)
-                                            :port (data-word record 12)))
+                         :priority (data-word record 8)
+                         :weight (data-word record 10)
+                         :port (data-word record 12)))
       ;; DNS_TXT_DATAW: dwStringCount, then PWSTR pStringArray[] at 8.
       (:txt (make-record :txt owner :ttl ttl
                          :data (loop for i below (data-dword record 0)
@@ -145,25 +149,25 @@ Returns (values addresses status), addresses in the OS's order."
                                                             (+ 40 (* 8 i)))))))
       ;; DNS_SOA_DATAW: two names, then five DWORDs.
       (:soa (make-record :soa owner :ttl ttl :mname (data-string record 0)
-                                            :rname (data-string record 8)
-                                            :serial (data-dword record 16)
-                                            :refresh (data-dword record 20)
-                                            :retry (data-dword record 24)
-                                            :expire (data-dword record 28)
-                                            :minimum (data-dword record 32))))))
-
-(defparameter *dns-query-types* '(:a :aaaa :cname :ns :ptr :mx :srv :txt :soa)
-  "Types whose DNS_RECORDW data is read into a record here.")
+                         :rname (data-string record 8)
+                         :serial (data-dword record 16)
+                         :refresh (data-dword record 20)
+                         :retry (data-dword record 24)
+                         :expire (data-dword record 28)
+                         :minimum (data-dword record 32)))
+      ;; CAA, HTTPS, SVCB, ...: wDataLength octets of wire RDATA.
+      (t (make-record type owner :ttl ttl
+                                 :rdata (foreign-octets record 32 (cffi:mem-ref record :uint16 18)))))))
 
 (defun os-records (name type class)
   "DnsQuery_W for NAME and TYPE in class IN. Returns (values records status).
-Another class, or a type not in *DNS-QUERY-TYPES*, is :FAILURE."
-  (if (not (and (eq class :in) (member type *dns-query-types*)))
+Another class, or status 0 with no record of TYPE, is :FAILURE."
+  (if (not (eq class :in))
       (values nil :failure)
       (cffi:with-foreign-object (results :pointer)
         (setf (cffi:mem-ref results :pointer) (cffi:null-pointer))
         (unwind-protect
-             (let ((code (%dns-query-w name (rr-type-code type) +dns-query-standard+
+             (let ((code (%dns-query-w name (rr-type-code type) +dns-query-options+
                                        (cffi:null-pointer) results (cffi:null-pointer))))
                (if (/= code 0)
                    (values nil (native-status :windows code))
@@ -173,11 +177,12 @@ Another class, or a type not in *DNS-QUERY-TYPES*, is :FAILURE."
                                  until (cffi:null-pointer-p record)
                                  when (= (logand (cffi:mem-ref record :uint32 20) 3)
                                          +dns-section-answer+)
-                                   append (let ((r (dns-record-record record name)))
-                                            (and r (list r))))))
+                                   collect (dns-record-record record name))))
+                     ;; Status 0 and no record of TYPE: the OS dropped a type it does not know (Windows
+                     ;; Server 2022 does, for CAA, HTTPS, ...). An empty answer has its own status, 9501.
                      (if (find type records :key #'record-type)
                          (values records :ok)
-                         (values nil :no-data)))))
+                         (values nil :failure)))))
           (let ((head (cffi:mem-ref results :pointer)))
             (unless (cffi:null-pointer-p head)
               (%dns-record-list-free head +dns-free-record-list+)))))))

@@ -1,5 +1,5 @@
 (defsystem "dns-backend-system"
-  :version "0.2.0"
+  :version "0.2.1"
   :description "The OS resolver for dns-protocol: getaddrinfo for A/AAAA, res_nquery or DnsQuery_W for other types, the JDK on ABCL"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -16,7 +16,8 @@
   :in-order-to ((test-op (test-op "dns-backend-system/tests"))))
 
 (defsystem "dns-backend-system/tests"
-  :depends-on ("dns-backend-system" "rove" "ip-protocol" (:version "concurrency-protocol" "0.1.1"))
+  :depends-on ("dns-backend-system" "rove" "ip-protocol" (:version "concurrency-protocol" "0.1.1")
+               (:feature (:not :abcl) "cffi"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -25,7 +26,8 @@
                (:file "system-test")
                (:file "seam-test")
                (:file "status-test")
-               (:file "live-test"))
+               (:file "live-test")
+               (:file "windows-test" :if-feature (:and (:not :abcl) (:or :windows :win32))))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))
