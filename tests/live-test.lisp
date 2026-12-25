@@ -30,6 +30,14 @@
         (ok (signals (setf *sink* (resolve "nonexistent.invalid" :mx :resolver r))
                      'dns-name-error)))))
 
+(deftest live-no-answer
+  ;; Windows: DnsQuery_W gives 9501 for this, not status 0 with no records.
+  (if (not (live-p))
+      (skip "set DNS_LIVE_TESTS=1")
+      (let ((r (make-system-resolver)))
+        (ok (signals (setf *sink* (resolve "example.com" :srv :resolver r))
+                     'dns-no-answer)))))
+
 (deftest live-parallel-res-nquery
   (if (not (live-p))
       (skip "set DNS_LIVE_TESTS=1")
