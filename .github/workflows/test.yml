@@ -6,7 +6,21 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      os-json:
+        description: JSON array of runner labels (empty → all three)
+        required: false
+        default: ""
+        type: string
+      live:
+        description: "true runs the live DNS tests too (DNS_LIVE_TESTS=1)"
+        required: false
+        default: "false"
+        type: string
 
 jobs:
   test:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      os-json: ${{ inputs.os-json || '["ubuntu-latest","macos-latest","windows-latest"]' }}
+      env: ${{ inputs.live == 'true' && 'DNS_LIVE_TESTS=1' || '' }}
