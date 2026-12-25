@@ -1,9 +1,9 @@
 (defsystem "dns-backend-system"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "The OS resolver for dns-protocol: getaddrinfo for A/AAAA, res_nquery or DnsQuery_W for other types, the JDK on ABCL"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "dns-protocol" "0.8.1") "ip-protocol" (:feature (:not :abcl) "cffi"))
+  :depends-on ((:version "dns-protocol" "0.13.0") "ip-protocol" (:feature (:not :abcl) "cffi"))
   :serial t
   :pathname "src"
   :components ((:file "package")

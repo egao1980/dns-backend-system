@@ -11,6 +11,16 @@
         (ok (consp (resolve "example.com" :txt :resolver r)))
         (ok (consp (resolve-addresses "example.com" :resolver r))))))
 
+(deftest live-other-types
+  (if (not (live-p))
+      (skip "set DNS_LIVE_TESTS=1")
+      (let ((r (make-system-resolver)))
+        (ok (consp (resolve "google.com" :caa :resolver r)))
+        (ok (consp (resolve "cloudflare.com" :https :resolver r)))
+        (ok (consp (resolve "_xmpp-server._tcp.jabber.org" :srv :resolver r)))
+        (ok (consp (resolve "example.com" :soa :resolver r)))
+        (ok (consp (resolve "example.com" :ns :resolver r))))))
+
 (deftest live-name-error
   (if (not (live-p))
       (skip "set DNS_LIVE_TESTS=1")
