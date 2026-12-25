@@ -39,66 +39,20 @@ The JDK cannot tell a missing name from a failed lookup: both are :NAME-ERROR."
                              (java-octets (java:jcall "getAddress" address))))
             :ok)))
 
-;;; JNDI gives presentation text, fields in wire order. No TTLs.
+;;; JNDI asked by type code: presentation text for the types it knows, RDATA (byte[]) for
+;;; the rest. dns-protocol reads both. No TTLs.
 
-(defun split-words (text)
-  (let ((words '()) (start nil))
-    (loop for i from 0 to (length text)
-          for c = (if (< i (length text)) (char text i) #\Space)
-          do (cond ((member c '(#\Space #\Tab))
-                    (when start (push (subseq text start i) words) (setf start nil)))
-                   ((null start) (setf start i))))
-    (nreverse words)))
-
-(defun jndi-txt-strings (text)
-  "The character-strings of a JNDI TXT value: quoted pieces, or the text itself."
-  (if (and (plusp (length text)) (char= (char text 0) #\"))
-      (let ((strings '()) (current nil) (escaped nil))
-        (loop for c across text
-              do (cond (escaped (write-char c current) (setf escaped nil))
-                       ((and current (char= c #\\)) (setf escaped t))
-                       ((char= c #\")
-                        (if current
-                            (progn (push (get-output-stream-string current) strings)
-                              (setf current nil))
-                            (setf current (make-string-output-stream))))
-                       (current (write-char c current))))
-        (nreverse strings))
-      (list text)))
-
-(defparameter *jndi-fields*
-  '((:mx :preference :exchange)
-    (:srv :priority :weight :port :target)
-    (:soa :mname :rname :serial :refresh :retry :expire :minimum)
-    (:cname :target) (:ns :target) (:ptr :target))
-  "For each type read from JNDI text, its initargs in the order of the text's words.")
-
-(defparameter *jndi-numeric-fields*
-  '(:preference :priority :weight :port :serial :refresh :retry :expire :minimum))
-
-(defun jndi-record (name type class text)
-  "A dns-protocol record for one JNDI value TEXT, or NIL for a type read here not."
-  (let ((fields (cdr (assoc type *jndi-fields*))))
-    (cond (fields
-           (let ((words (split-words text)))
-             (when (= (length words) (length fields))
-               (apply #'make-record type name :class class :ttl 0
-                      (loop for field in fields
-                            for word in words
-                            collect field
-                            collect (if (member field *jndi-numeric-fields*)
-                                        (parse-integer word)
-                                        word))))))
-          ((eq type :txt)
-           (make-record :txt name :class class :ttl 0 :data (jndi-txt-strings text)))
-          ((member type '(:a :aaaa))
-           (make-record type name :class class :ttl 0
-                                  :address (ip-protocol:parse-ip text))))))
+(defun jndi-record (name type class value)
+  "A dns-protocol record for one JNDI VALUE: a String in presentation form or a byte[] of RDATA."
+  (if (stringp value)
+      (make-record type name :class class :ttl 0 :text value)
+      (make-record type name :class class :ttl 0 :rdata (java-octets value))))
 
 (defun jndi-attribute-id (type class)
+  "The JNDI attribute id for TYPE and CLASS: the numeric type code, so JNDI answers every type."
   (if (eq class :in)
-      (rr-type-text type)
-      (format nil "~A ~A" (rr-class-text class) (rr-type-text type))))
+      (princ-to-string (rr-type-code type))
+      (format nil "~A ~D" (rr-class-text class) (rr-type-code type))))
 
 (defun jndi-status (exception)
   (cond ((java-exception-p exception "javax.naming.NameNotFoundException") :name-error)
@@ -109,9 +63,7 @@ The JDK cannot tell a missing name from a failed lookup: both are :NAME-ERROR."
 
 (defun os-records (name type class)
   "JNDI DNS lookup of NAME, TYPE and CLASS on the OS's servers.
-Returns (values records status). A type with no reader here is :FAILURE."
-  (unless (or (assoc type *jndi-fields*) (member type '(:txt :a :aaaa)))
-    (return-from os-records (values nil :failure)))
+Returns (values records status)."
   (let ((environment (java:jnew "java.util.Hashtable"))
         (context nil))
     (java:jcall "put" environment "java.naming.factory.initial"
@@ -119,23 +71,22 @@ Returns (values records status). A type with no reader here is :FAILURE."
     (java:jcall "put" environment "java.naming.provider.url" "dns:")
     (handler-case
         (unwind-protect
-             (let* ((id (jndi-attribute-id type class))
-                    (attributes
+             (let* ((attributes
                       (progn
                         (setf context (java:jnew "javax.naming.directory.InitialDirContext"
                                                  environment))
                         (java:jcall "getAttributes" context name
-                                    (java:jnew-array-from-list "java.lang.String" (list id)))))
-                    (attribute (java:jcall "get" attributes id)))
-               (if (java-null-p attribute)
-                   (values nil :no-data)
-                   (let ((records (loop for i below (java:jcall "size" attribute)
-                                        for record = (jndi-record
-                                                      name type class
-                                                      (princ-to-string
-                                                       (java:jcall "get" attribute i)))
-                                        when record collect record)))
-                     (if records (values records :ok) (values nil :failure)))))
+                                    (java:jnew-array-from-list
+                                     "java.lang.String" (list (jndi-attribute-id type class))))))
+                    ;; JNDI renames the attribute to the type's mnemonic when it knows one.
+                    (all (java:jcall "getAll" attributes))
+                    (records (loop while (java:jcall "hasMore" all)
+                                   append (let ((attribute (java:jcall "next" all)))
+                                            (loop for i below (java:jcall "size" attribute)
+                                                  collect (jndi-record
+                                                           name type class
+                                                           (java:jcall "get" attribute i)))))))
+               (if records (values records :ok) (values nil :no-data)))
           (unless (java-null-p context)
             (java:jcall "close" context)))
       (java:java-exception (c)
